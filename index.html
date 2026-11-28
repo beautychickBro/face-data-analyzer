@@ -933,7 +933,7 @@ select {
     [18, '下眼皮', [[1, '间距'], [2, '高度'], [3, '前后'], [7, '长短'], [8, '宽度'], [4, '旋转'], [6, '外翻'], [5, '角度'], [9, '饱满']]], 
     [19, '内眼角', [[1, '间距'], [2, '高度'], [[3, 9], '前后 / 饱满', '待校对'], [7, '长短'], [8, '宽度'], [4, '旋转'], [6, '外翻'], [5, '角度']]], 
     [20, '外眼角', [[1, '间距'], [2, '高度'], [3, '前后'], [7, '长短'], [8, '宽度'], [4, '旋转'], [6, '外翻'], [[5, 9], '角度 / 饱满', '待校对']]], 
-    [21, '鼻子整体', [[1, '高度'], [2, '前后'], [4, '左右'], [6, '大小'], [3, '角度']]], 
+    [21, '鼻子整体', [[1, '高度'], [2, '前后'], [5, '左右'], [6, '大小'], [4, '倾斜'], [3, '角度']]], 
     [26, '鼻根', [[1, '高度'], [2, '前后'], [4, '宽度'], [5, '长度'], [3, '角度'], [6, '饱满']]], 
     [24, '鼻梁上方', [[1, '高度'], [2, '前后'], [8, '左右 / 倾斜', '待校对'], [4, '宽度'], [5, '长度'], [3, '角度'], [6, '饱满']]], 
     [49, '鼻梁', [[1, '高度'], [2, '前后'], [4, '宽度'], [3, '角度'], [5, '饱满']]], 
@@ -957,10 +957,10 @@ select {
   ];
   const groupMap = new Map(GROUPS.map(([id, name], order) => [id, { name, order }]));
   const DETAIL_CATEGORIES = [
-    ['face','脸型',[52,1,41,2,3,4,6,5,42,10,11,43,44,8,9]],
+    ['face','脸型',[52,1,41,2,3,7,4,6,5,42,10,11,43,44,8,9]],
     ['eyes','眉眼',[45,36,12,13,14,15,53,16,17,18,19,20]],
     ['nose','鼻部',[21,26,24,49,50,46,22,23,25]],
-    ['mouth','嘴部',[7,27,51,47,28,29,48,30,31,32]],
+    ['mouth','嘴部',[27,51,47,28,29,48,30,31,32]],
     ['ears','耳部',[33,34,35]]
   ];
   const detailCategoryMap = new Map();
@@ -979,7 +979,7 @@ select {
     });
   }
   const verified = new Map([
-    ['21:6', { 60: 85 }],
+    ['21:6', { 53: 75, 60: 85 }],
     ['46:6', { 35: 50 }],
     ['22:4', { 35: 50 }],
     ['23:1', { 35: 50 }],
@@ -1267,6 +1267,22 @@ select {
     return rows.sort(partOrder);
   }
 
+  // 这六项在游戏里实测为 50 时，口令可以省略整条记录。
+  function singleViewRows(records) {
+    const defaults = [[45, 3], [45, 4], [21, 5], [33, 4], [33, 7], [33, 5]];
+    const groups = new Set(records.map(record => record.group));
+    const present = new Set(records.map(record => `${record.group}:${record.control}`));
+    const rows = flattenRecords(records);
+    for (const [group, control] of defaults) {
+      const id = `${group}:${control}`;
+      if (!groups.has(group) || present.has(id)) continue;
+      for (const row of flattenRecords([{ group, control, slots: { 1: 50, 2: 50 } }])) {
+        rows.push({ ...row, inferred: true });
+      }
+    }
+    return rows.sort(partOrder);
+  }
+
   function compareRecords(recordsA, recordsB) {
     // 任一侧内部有不同值时，两侧都保留原槽位，避免合并后丢失差异。
     const singleValueIds = getSingleValueIds(recordsA, recordsB);
@@ -1419,6 +1435,8 @@ select {
     for (const row of rows) {
       const value = row[column];
       const missing = value === undefined || value === null;
+      const interfaceValue = isDelta || missing ? undefined : verified.get(row.id)?.[value];
+      const showInterfaceValue = column === 'value' && interfaceValue !== undefined;
       const item = element('span', undefined, 'slot-value');
       item.dataset.key = row.key;
       if (missing) item.classList.add('is-missing');
@@ -1433,18 +1451,23 @@ select {
       else if (!row.singleValue && (rows.length > 1 || row.slot !== '1')) sideLabel = `槽${row.slot}`;
       if (!isSide) item.classList.add('extra-slot');
       if (sideLabel) item.append(element('span', sideLabel, 'slot-label'));
+      if (row.inferred) item.append(element('span', '推定', 'slot-label'));
+      if (showInterfaceValue) item.append(element('span', '界面', 'slot-label'));
 
       let valueText = '—';
-      if (!missing) valueText = isDelta ? signed(value) : String(value);
+      if (!missing) valueText = isDelta ? signed(value) : String(showInterfaceValue ? interfaceValue : value);
       item.append(document.createTextNode(valueText));
 
       let valueLabel = '原始值';
       if (isDelta) valueLabel = '差值 B 减 A';
       else if (column !== 'value') valueLabel = `${column.toUpperCase()} 原始值`;
+      else if (showInterfaceValue) valueLabel = '界面值';
       item.setAttribute('aria-label', `${row.side} ${valueLabel} ${missing ? '未记录' : valueText}`);
 
-      const interfaceValue = verified.get(row.id)?.[value];
-      if (!isDelta && !missing && interfaceValue !== undefined) {
+      if (row.inferred) {
+        item.title = '口令未记录，按已核对角色的游戏值显示 50';
+        item.setAttribute('aria-label', `${row.side} 推定值 50，口令未记录`);
+      } else if (interfaceValue !== undefined) {
         item.title = `原始值 ${value}（界面 ${interfaceValue}）`;
       }
       series.append(item);
@@ -1606,7 +1629,7 @@ select {
               stateLabel
             );
           } else {
-            values.push(display(row.value, row.id));
+            values.push(row.inferred ? '未记录（推定 50）' : display(row.value, row.id));
           }
           lines.push(values.join('\t'));
         }
@@ -1722,7 +1745,7 @@ select {
         currentReport = { mode, codeA, codeB, recordsA, recordsB, stats: compareRecords(recordsA, recordsB) };
         renderComparison(currentReport);
       } else {
-        currentReport = { mode, codeA, recordsA, rows: flattenRecords(recordsA) };
+        currentReport = { mode, codeA, recordsA, rows: singleViewRows(recordsA) };
         renderSingle();
       }
       ui.status.textContent = '';
